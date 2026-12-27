@@ -88,7 +88,7 @@ class AbsDownloader : Plugin() {
     val filename = call.getString("filename") ?: ""
     val localLibraryItemId = call.getString("localLibraryItemId") ?: ""
     val openWith = call.getBoolean("openWith", false) == true
-    if (libraryItemId.isEmpty() || fileIno.isEmpty() || filename.isEmpty()) {
+    if ((libraryItemId.isEmpty() && localLibraryItemId.isEmpty()) || fileIno.isEmpty() || filename.isEmpty()) {
       call.resolve(JSObject().put("error", "Invalid ebook file"))
       return
     }

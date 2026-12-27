@@ -38,7 +38,10 @@ class EbookFileSharer(private val context: Context, private val apiHandler: ApiH
   private val rootDir
     get() = File(context.cacheDir, "shared-ebooks")
 
-  /** Calls [onResult] on a background thread with the file ready to be shared */
+  /**
+   * Calls [onResult] on a background thread with the file ready to be shared.
+   * An empty [libraryItemId] means only the downloaded copy is used.
+   */
   fun prepare(
           libraryItemId: String,
           fileIno: String,
@@ -49,10 +52,13 @@ class EbookFileSharer(private val context: Context, private val apiHandler: ApiH
     thread {
       try {
         deleteOldFiles()
-        val folder = File(rootDir, "${safeName(libraryItemId)}/${safeName(fileIno)}")
+        val itemId = libraryItemId.ifEmpty { localLibraryItemId }
+        val folder = File(rootDir, "${safeName(itemId)}/${safeName(fileIno)}")
         val target = File(folder, safeName(filename))
         if (copyDownloadedFile(localLibraryItemId, fileIno, target)) {
           onResult(Result.success(target))
+        } else if (libraryItemId.isEmpty()) {
+          throw IOException("The downloaded file is missing")
         } else {
           fetchFromServer(libraryItemId, fileIno, target, null, onResult)
         }

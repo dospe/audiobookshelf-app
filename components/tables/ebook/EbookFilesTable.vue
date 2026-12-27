@@ -16,10 +16,10 @@
           <tr>
             <th class="text-left px-4">{{ $strings.LabelFilename }}</th>
             <th class="text-left px-4 w-16">{{ $strings.LabelRead }}</th>
-            <th v-if="canShare || (userCanUpdate && !libraryIsAudiobooksOnly)" class="text-center w-16"></th>
+            <th v-if="canShare || (!isLocal && userCanUpdate && !libraryIsAudiobooksOnly)" class="text-center w-16"></th>
           </tr>
           <template v-for="file in ebookFiles">
-            <tables-ebook-files-table-row :key="file.path" :libraryItemId="libraryItemId" :file="file" :canShare="canShare" @read="readEbook" @more="showMore" />
+            <tables-ebook-files-table-row :key="file.path" :libraryItemId="libraryItemId" :file="file" :canShare="canShare" :isLocal="isLocal" @read="readEbook" @more="showMore" />
           </template>
         </table>
       </div>
@@ -30,11 +30,10 @@
 </template>
 
 <script>
-import { AbsDownloader } from '@/plugins/capacitor'
-import cellularPermissionHelpers from '@/mixins/cellularPermissionHelpers'
+import shareEbookFileMixin from '@/mixins/shareEbookFile'
 
 export default {
-  mixins: [cellularPermissionHelpers],
+  mixins: [shareEbookFileMixin],
   props: {
     libraryItem: {
       type: Object,
@@ -44,7 +43,6 @@ export default {
   data() {
     return {
       processing: false,
-      sharing: false,
       showFiles: false,
       showMoreMenu: false,
       moreMenuItems: [],
@@ -55,8 +53,19 @@ export default {
     libraryItemId() {
       return this.libraryItem.id
     },
+    isLocal() {
+      return !!this.libraryItem.isLocal
+    },
     ebookFiles() {
+      if (this.isLocal) return this.localEbookFiles
       return (this.libraryItem.libraryFiles || []).filter((lf) => lf.fileType === 'ebook')
+    },
+    localEbookFiles() {
+      // A downloaded item has no server file list, only the one downloaded ebook
+      const ebookFile = this.libraryItem.media?.ebookFile
+      const localFile = ebookFile && this.libraryItem.localFiles?.find((lf) => lf.id === ebookFile.localFileId)
+      if (!localFile) return []
+      return [{ ino: ebookFile.ino, path: localFile.id, isSupplementary: false, metadata: { filename: localFile.filename } }]
     },
     userCanUpdate() {
       return this.$store.getters['user/getUserCanUpdate']
@@ -65,7 +74,8 @@ export default {
       return this.$store.getters['libraries/getLibraryIsAudiobooksOnly']
     },
     canShare() {
-      return this.$platform === 'android' && this.$store.getters['user/getUserCanDownload']
+      // A downloaded file can be shared without being connected to a server
+      return this.$platform === 'android' && (this.isLocal || this.$store.getters['user/getUserCanDownload'])
     }
   },
   methods: {
@@ -83,37 +93,27 @@ export default {
       this.moreMenuItems = items
     },
     readEbook(fileIno) {
-      this.$store.commit('showReader', { libraryItem: this.libraryItem, keepProgress: false, fileId: fileIno })
+      if (this.isLocal) {
+        this.$store.commit('showReader', { libraryItem: this.libraryItem, keepProgress: true })
+      } else {
+        this.$store.commit('showReader', { libraryItem: this.libraryItem, keepProgress: false, fileId: fileIno })
+      }
     },
     clickBar() {
       this.showFiles = !this.showFiles
     },
-    async shareFile(file, openWith) {
-      if (this.sharing) return
-      this.sharing = true
-      try {
-        const localLibraryItem = this.libraryItem.localLibraryItem
-        // The downloaded copy is used when there is one, otherwise the file comes from the server
-        if (localLibraryItem?.media?.ebookFile?.ino !== file.ino) {
-          if (!(await this.checkCellularPermission('download'))) return
-          this.$toast.info(this.$strings.MessageDownloading)
-        }
-        const response = await AbsDownloader.shareEbookFile({
-          libraryItemId: this.libraryItemId,
-          localLibraryItemId: localLibraryItem?.id || '',
-          fileIno: file.ino,
-          filename: file.metadata.filename,
-          openWith
-        })
-        if (response?.error) {
-          this.$toast.error(this.$getString('MessageShareFileFailed', [response.error]))
-        }
-      } catch (error) {
-        console.error('Failed to share ebook file', error)
-        this.$toast.error(this.$getString('MessageShareFileFailed', [error.message]))
-      } finally {
-        this.sharing = false
+    shareFile(file, openWith) {
+      const localLibraryItem = this.isLocal ? this.libraryItem : this.libraryItem.localLibraryItem
+      // The downloaded copy is used when there is one, otherwise the file comes from the server
+      const isDownloaded = localLibraryItem?.media?.ebookFile?.ino === file.ino
+      const payload = {
+        libraryItemId: this.isLocal ? '' : this.libraryItemId,
+        localLibraryItemId: localLibraryItem?.id || '',
+        fileIno: file.ino,
+        filename: file.metadata.filename,
+        openWith
       }
+      this.shareEbookFile(payload, !isDownloaded)
     },
     updateEbookStatus() {
       this.processing = true
