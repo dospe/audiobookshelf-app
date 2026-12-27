@@ -152,7 +152,7 @@
 
         <tables-tracks-table v-if="numTracks" :tracks="tracks" :library-item-id="libraryItemId" />
 
-        <tables-ebook-files-table v-if="ebookFiles.length" :library-item="libraryItem" />
+        <tables-ebook-files-table v-if="showEbookFilesTable" :library-item="libraryItem" />
       </div>
     </div>
 
@@ -460,6 +460,11 @@ export default {
     },
     ebookFile() {
       return this.media.ebookFile
+    },
+    showEbookFilesTable() {
+      // A downloaded item has no server file list, the table lists its ebook to offer sharing it
+      if (this.isLocal) return this.$platform === 'android' && !!this.ebookFile
+      return !!this.ebookFiles.length
     },
     ebookFormat() {
       if (!this.ebookFile) return null

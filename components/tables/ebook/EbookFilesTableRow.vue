@@ -11,10 +11,15 @@
 </template>
 
 <script>
+import shareEbookFileMixin from '@/mixins/shareEbookFile'
+
 export default {
+  mixins: [shareEbookFileMixin],
   props: {
     libraryItemId: String,
     showFullPath: Boolean,
+    canShare: Boolean,
+    isLocal: Boolean,
     file: {
       type: Object,
       default: () => {}
@@ -35,10 +40,14 @@ export default {
     },
     contextMenuItems() {
       const items = []
-      if (this.userCanUpdate && !this.libraryIsAudiobooksOnly) {
+      if (this.canShare) {
+        items.push(...this.shareEbookMenuItems)
+      }
+      if (!this.isLocal && this.userCanUpdate && !this.libraryIsAudiobooksOnly) {
         items.push({
           text: this.isPrimary ? this.$strings.LabelSetEbookAsSupplementary : this.$strings.LabelSetEbookAsPrimary,
-          value: 'updateStatus'
+          value: 'updateStatus',
+          icon: 'swap_vert'
         })
       }
       return items

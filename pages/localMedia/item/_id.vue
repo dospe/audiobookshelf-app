@@ -83,8 +83,11 @@
               <p class="text-xs">{{ localFileForEbook.filename }}</p>
             </div>
             <div class="w-24 text-center text-fg-muted" style="min-width: 96px">
-              <p class="text-xs">{{ localFileForEbook.mimeType }}</p>
+              <p v-if="!isAndroid" class="text-xs">{{ localFileForEbook.mimeType }}</p>
               <p class="text-sm">{{ $bytesPretty(localFileForEbook.size) }}</p>
+            </div>
+            <div v-if="isAndroid" class="w-12 h-12 flex items-center justify-center" style="min-width: 48px">
+              <span class="material-symbols text-2xl" @click="showEbookDialog">more_vert</span>
             </div>
           </div>
         </div>
@@ -133,8 +136,10 @@ import draggable from 'vuedraggable'
 import { Capacitor } from '@capacitor/core'
 import { Dialog } from '@capacitor/dialog'
 import { AbsFileSystem } from '@/plugins/capacitor'
+import shareEbookFileMixin from '@/mixins/shareEbookFile'
 
 export default {
+  mixins: [shareEbookFileMixin],
   components: {
     draggable
   },
@@ -161,6 +166,7 @@ export default {
       showDialog: false,
       selectedAudioTrack: null,
       selectedEpisode: null,
+      selectedEbook: false,
       orderChanged: false
     }
   },
@@ -170,6 +176,9 @@ export default {
     },
     isIos() {
       return this.$platform === 'ios'
+    },
+    isAndroid() {
+      return this.$platform === 'android'
     },
     basePath() {
       return this.localLibraryItem?.basePath
@@ -230,6 +239,7 @@ export default {
       }
     },
     dialogItems() {
+      if (this.selectedEbook) return this.shareEbookMenuItems
       if (this.selectedAudioTrack || this.selectedEpisode) {
         const items = [
           {
@@ -302,12 +312,20 @@ export default {
       }
       this.orderChanged = false
     },
+    showEbookDialog() {
+      this.selectedAudioTrack = null
+      this.selectedEpisode = null
+      this.selectedEbook = true
+      this.showDialog = true
+    },
     showItemDialog() {
+      this.selectedEbook = false
       this.selectedAudioTrack = null
       this.selectedEpisode = null
       this.showDialog = true
     },
     showTrackDialog(track) {
+      this.selectedEbook = false
       if (this.isPodcast) {
         this.selectedAudioTrack = null
         this.selectedEpisode = track
@@ -350,6 +368,15 @@ export default {
         else this.deleteTrack()
       } else if (action == 'play-episode') {
         this.playEpisode()
+      } else if (action == 'share' || action == 'openWith') {
+        // Only the downloaded copy, so no server item id
+        this.shareEbookFile({
+          libraryItemId: '',
+          localLibraryItemId: this.localLibraryItem.id,
+          fileIno: this.ebookFile.ino,
+          filename: this.localFileForEbook.filename,
+          openWith: action == 'openWith'
+        })
       }
       this.showDialog = false
     },

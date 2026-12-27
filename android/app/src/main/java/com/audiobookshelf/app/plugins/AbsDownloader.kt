@@ -8,6 +8,7 @@ import com.audiobookshelf.app.models.DownloadItem
 import com.audiobookshelf.app.models.DownloadItemPart
 import com.audiobookshelf.app.server.ApiHandler
 import com.audiobookshelf.app.managers.DownloadItemManager
+import com.audiobookshelf.app.managers.EbookFileSharer
 import com.audiobookshelf.app.services.DownloadServiceHost
 import com.fasterxml.jackson.core.json.JsonReadFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -26,6 +27,7 @@ class AbsDownloader : Plugin() {
   lateinit var mainActivity: MainActivity
   lateinit var apiHandler: ApiHandler
   lateinit var downloadItemManager: DownloadItemManager
+  private lateinit var ebookFileSharer: EbookFileSharer
 
   private val clientEventEmitter = (object : DownloadItemManager.DownloadEventEmitter {
     override fun onDownloadItem(downloadItem:DownloadItem) {
@@ -45,6 +47,7 @@ class AbsDownloader : Plugin() {
   override fun load() {
     mainActivity = (activity as MainActivity)
     apiHandler = ApiHandler(mainActivity)
+    ebookFileSharer = EbookFileSharer(mainActivity, apiHandler)
     downloadItemManager = DownloadServiceHost.ensure(mainActivity)
     DownloadServiceHost.attachBridge(mainActivity, clientEventEmitter)
   }
@@ -73,6 +76,32 @@ class AbsDownloader : Plugin() {
     if (call.getString("eventName") == "onDownloadItem" && ::downloadItemManager.isInitialized) {
       downloadItemManager.downloadItemQueue.forEach { item ->
         notifyListeners("onDownloadItem", JSObject(jacksonMapper.writeValueAsString(item)))
+      }
+    }
+  }
+
+  /** Passes a single ebook file to another app, through the share sheet or "open with" */
+  @PluginMethod
+  fun shareEbookFile(call: PluginCall) {
+    val libraryItemId = call.getString("libraryItemId") ?: ""
+    val fileIno = call.getString("fileIno") ?: ""
+    val filename = call.getString("filename") ?: ""
+    val localLibraryItemId = call.getString("localLibraryItemId") ?: ""
+    val openWith = call.getBoolean("openWith", false) == true
+    if ((libraryItemId.isEmpty() && localLibraryItemId.isEmpty()) || fileIno.isEmpty() || filename.isEmpty()) {
+      call.resolve(JSObject().put("error", "Invalid ebook file"))
+      return
+    }
+
+    ebookFileSharer.prepare(libraryItemId, fileIno, filename, localLibraryItemId) { result ->
+      mainActivity.runOnUiThread {
+        try {
+          ebookFileSharer.launch(mainActivity, result.getOrThrow(), openWith)
+          call.resolve()
+        } catch (e: Exception) {
+          AbsLogger.error(tag, "Could not share ebook file $filename: ${e.message}")
+          call.resolve(JSObject().put("error", e.message ?: "Unknown error"))
+        }
       }
     }
   }
