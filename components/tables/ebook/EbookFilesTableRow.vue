@@ -15,6 +15,7 @@ export default {
   props: {
     libraryItemId: String,
     showFullPath: Boolean,
+    canShare: Boolean,
     file: {
       type: Object,
       default: () => {}
@@ -35,6 +36,9 @@ export default {
     },
     contextMenuItems() {
       const items = []
+      if (this.canShare) {
+        items.push({ text: this.$strings.LabelShareFile, value: 'share' }, { text: this.$strings.LabelOpenInAnotherApp, value: 'openWith' })
+      }
       if (this.userCanUpdate && !this.libraryIsAudiobooksOnly) {
         items.push({
           text: this.isPrimary ? this.$strings.LabelSetEbookAsSupplementary : this.$strings.LabelSetEbookAsPrimary,

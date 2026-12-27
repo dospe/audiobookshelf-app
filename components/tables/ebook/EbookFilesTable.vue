@@ -16,10 +16,10 @@
           <tr>
             <th class="text-left px-4">{{ $strings.LabelFilename }}</th>
             <th class="text-left px-4 w-16">{{ $strings.LabelRead }}</th>
-            <th v-if="userCanUpdate && !libraryIsAudiobooksOnly" class="text-center w-16"></th>
+            <th v-if="canShare || (userCanUpdate && !libraryIsAudiobooksOnly)" class="text-center w-16"></th>
           </tr>
           <template v-for="file in ebookFiles">
-            <tables-ebook-files-table-row :key="file.path" :libraryItemId="libraryItemId" :file="file" @read="readEbook" @more="showMore" />
+            <tables-ebook-files-table-row :key="file.path" :libraryItemId="libraryItemId" :file="file" :canShare="canShare" @read="readEbook" @more="showMore" />
           </template>
         </table>
       </div>
@@ -30,7 +30,11 @@
 </template>
 
 <script>
+import { AbsDownloader } from '@/plugins/capacitor'
+import cellularPermissionHelpers from '@/mixins/cellularPermissionHelpers'
+
 export default {
+  mixins: [cellularPermissionHelpers],
   props: {
     libraryItem: {
       type: Object,
@@ -40,6 +44,7 @@ export default {
   data() {
     return {
       processing: false,
+      sharing: false,
       showFiles: false,
       showMoreMenu: false,
       moreMenuItems: [],
@@ -58,6 +63,9 @@ export default {
     },
     libraryIsAudiobooksOnly() {
       return this.$store.getters['libraries/getLibraryIsAudiobooksOnly']
+    },
+    canShare() {
+      return this.$platform === 'android' && this.$store.getters['user/getUserCanDownload']
     }
   },
   methods: {
@@ -65,6 +73,8 @@ export default {
       this.showMoreMenu = false
       if (action === 'updateStatus') {
         this.updateEbookStatus()
+      } else if (action === 'share' || action === 'openWith') {
+        this.shareFile(this.selectedFile, action === 'openWith')
       }
     },
     showMore({ file, items }) {
@@ -77,6 +87,33 @@ export default {
     },
     clickBar() {
       this.showFiles = !this.showFiles
+    },
+    async shareFile(file, openWith) {
+      if (this.sharing) return
+      this.sharing = true
+      try {
+        const localLibraryItem = this.libraryItem.localLibraryItem
+        // The downloaded copy is used when there is one, otherwise the file comes from the server
+        if (localLibraryItem?.media?.ebookFile?.ino !== file.ino) {
+          if (!(await this.checkCellularPermission('download'))) return
+          this.$toast.info(this.$strings.MessageDownloading)
+        }
+        const response = await AbsDownloader.shareEbookFile({
+          libraryItemId: this.libraryItemId,
+          localLibraryItemId: localLibraryItem?.id || '',
+          fileIno: file.ino,
+          filename: file.metadata.filename,
+          openWith
+        })
+        if (response?.error) {
+          this.$toast.error(this.$getString('MessageShareFileFailed', [response.error]))
+        }
+      } catch (error) {
+        console.error('Failed to share ebook file', error)
+        this.$toast.error(this.$getString('MessageShareFileFailed', [error.message]))
+      } finally {
+        this.sharing = false
+      }
     },
     updateEbookStatus() {
       this.processing = true
