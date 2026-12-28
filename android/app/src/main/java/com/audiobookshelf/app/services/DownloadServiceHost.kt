@@ -101,7 +101,13 @@ object DownloadServiceHost {
     }
   }
 
+  /** Counts "cancel all" requests, so the frontend can stop queueing more items */
+  @Volatile
+  var cancelAllCount = 0
+    private set
+
   fun cancelAll(context: Context) {
+    cancelAllCount++
     val queue = ensure(context)
     scope.launch {
       restoreJob?.join()

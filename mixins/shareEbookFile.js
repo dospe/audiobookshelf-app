@@ -21,8 +21,9 @@ export default {
     /**
      * @param {Object} payload - AbsDownloader.shareEbookFile options
      * @param {boolean} needsDownload - there is no downloaded copy, the file comes from the server
+     * @param {Function} [beforeShare] - runs once downloading is allowed, while the app is still in front
      */
-    async shareEbookFile(payload, needsDownload = false) {
+    async shareEbookFile(payload, needsDownload = false, beforeShare = null) {
       if (this.sharingEbookFile) return
       this.sharingEbookFile = true
       try {
@@ -30,6 +31,7 @@ export default {
           if (!(await this.checkCellularPermission('download'))) return
           this.$toast.info(this.$strings.MessageDownloading)
         }
+        if (beforeShare) await beforeShare()
         const response = await AbsDownloader.shareEbookFile(payload)
         if (response?.error) {
           this.$toast.error(this.$getString('MessageShareFileFailed', [response.error]))
