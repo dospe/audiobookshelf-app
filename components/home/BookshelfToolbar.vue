@@ -25,7 +25,10 @@
 </template>
 
 <script>
+import downloadEbooksMixin from '@/mixins/downloadEbooks'
+
 export default {
+  mixins: [downloadEbooksMixin],
   data() {
     return {
       showSortModal: false,
@@ -87,6 +90,9 @@ export default {
     isPodcast() {
       return this.$store.getters['libraries/getCurrentLibraryMediaType'] === 'podcast'
     },
+    canDownloadEbooks() {
+      return this.$platform === 'android' && this.$store.getters['user/getUserCanDownload'] && !this.$store.getters['libraries/getLibraryIsAudiobooksOnly']
+    },
     menuItems() {
       if (!this.isBookLibrary) return []
 
@@ -99,13 +105,17 @@ export default {
           }
         ]
       } else {
-        return [
+        const items = [
           {
             text: this.$strings.LabelCollapseSeries,
             value: 'collapse_series',
             icon: this.settings.collapseSeries ? 'check_box' : 'check_box_outline_blank'
           }
         ]
+        if (this.canDownloadEbooks) {
+          items.push({ text: this.$strings.ButtonDownloadEbooks, value: 'download_ebooks', icon: 'download' })
+        }
+        return items
       }
     }
   },
@@ -118,6 +128,8 @@ export default {
       } else if (action === 'collapse_subseries') {
         this.settings.collapseBookSeries = !this.settings.collapseBookSeries
         this.saveSettings()
+      } else if (action === 'download_ebooks') {
+        this.downloadLibraryEbooks()
       }
     },
     updateOrder() {

@@ -30,6 +30,7 @@
 </template>
 
 <script>
+import { AbsDownloader } from '@/plugins/capacitor'
 import shareEbookFileMixin from '@/mixins/shareEbookFile'
 
 export default {
@@ -113,7 +114,19 @@ export default {
         filename: file.metadata.filename,
         openWith
       }
-      this.shareEbookFile(payload, !isDownloaded)
+      this.shareEbookFile(payload, !isDownloaded, this.keepForOffline)
+    },
+    async keepForOffline() {
+      // Sharing also downloads the book so it is there offline. Not for a book with audio, that would download the whole audiobook
+      if (this.isLocal || this.libraryItem.localLibraryItem || this.libraryItem.media?.tracks?.length) return
+      if (this.$store.getters['globals/getDownloadItem'](this.libraryItemId)) return
+      try {
+        const response = await AbsDownloader.downloadLibraryItem({ libraryItemId: this.libraryItemId })
+        if (response?.error) this.$toast.error(response.error)
+      } catch (error) {
+        // The file is still shared when keeping it fails
+        console.error('Failed to download the shared book', error)
+      }
     },
     updateEbookStatus() {
       this.processing = true

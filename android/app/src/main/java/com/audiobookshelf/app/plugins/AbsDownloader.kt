@@ -80,6 +80,11 @@ class AbsDownloader : Plugin() {
     }
   }
 
+  @PluginMethod
+  fun getCancelAllCount(call: PluginCall) {
+    call.resolve(JSObject().put("value", DownloadServiceHost.cancelAllCount))
+  }
+
   /** Passes a single ebook file to another app, through the share sheet or "open with" */
   @PluginMethod
   fun shareEbookFile(call: PluginCall) {
