@@ -36,6 +36,11 @@
       <p class="text-center text-fg-muted">{{ $getString('MessageUnsupportedEbookFormat', [ebookFormat || '']) }}</p>
     </div>
 
+    <!-- position slider, shown together with the toolbar -->
+    <div v-if="showPositionSlider" class="fixed left-0 w-full z-30" :style="{ bottom: positionSliderBottom, boxShadow: '0px -8px 8px #11111155' }" @touchstart.stop @mousedown.stop @touchend.stop @mouseup.stop @click.stop>
+      <readers-position-slider :value="seekState.value" :min="seekState.min" :max="seekState.max" :disabled="!seekState.ready" :label-for="seekLabel" :seek="seekTo" />
+    </div>
+
     <!-- a newer reading position saved by another device (setting "ask") -->
     <div v-if="remotePositionOffer" class="fixed left-0 w-full z-30 px-4 py-2 flex items-center bg-bg text-fg" :style="{ bottom: remotePositionOfferBottom, boxShadow: '0px -8px 8px #11111155' }" @touchstart.stop @mousedown.stop @touchend.stop @mouseup.stop>
       <p class="text-sm flex-grow pr-2">{{ $getString('MessageRemotePositionAvailable', [remotePositionOffer.percent]) }}</p>
@@ -171,6 +176,8 @@ export default {
       touchstartTime: 0,
       touchIdentifier: null,
       showingToolbar: false,
+      // Position the slider shows, as published by the reader: { ready, min, max, value } (see readerMounted)
+      seekState: null,
       showTOCModal: false,
       showSettingsModal: false,
       showTTSBar: false,
@@ -225,6 +232,7 @@ export default {
           this.progressReady = false
           this.remotePositionOffer = null
           this.readerEbookProgress = null
+          this.seekState = null
           this.recentProgressSaves = []
           this.lastProgressSavedAt = 0
           this.openedProgressAt = 0
@@ -242,6 +250,7 @@ export default {
           this.$showHideStatusBar(true)
           this.showTTSBar = false
           this.ttsState = 'stopped'
+          this.seekState = null
         }
       }
     },
@@ -327,10 +336,18 @@ export default {
       const progressStripOffset = this.isEpub || this.isPdf || this.isDocument ? 32 : 0
       return `${playerOffset + progressStripOffset}px`
     },
-    /** The remote position offer sits above the read aloud bar when that is shown */
-    remotePositionOfferBottom() {
+    showPositionSlider() {
+      return this.showingToolbar && this.progressReady && !!this.seekState
+    },
+    /** The position slider sits above the read aloud bar when that is shown */
+    positionSliderBottom() {
       const ttsBarOffset = this.showTTSBar && this.ttsAvailable ? 60 : 0
       return `${parseInt(this.ttsBarBottom) + ttsBarOffset}px`
+    },
+    /** The remote position offer sits above the position slider or the read aloud bar */
+    remotePositionOfferBottom() {
+      const sliderOffset = this.showPositionSlider ? 60 : 0
+      return `${parseInt(this.positionSliderBottom) + sliderOffset}px`
     },
     isConnectedToServer() {
       return !!this.$store.state.user.user && !!this.$store.state.networkConnected
@@ -851,6 +868,41 @@ export default {
     readerMounted() {
       // All readers need the settings for TTS; the epub reader also uses them for styling
       this.loadEreaderSettings()
+      // The watcher goes away with the reader component
+      this.$refs.readerComponent?.$watch(
+        'seekState',
+        (seekState) => {
+          this.seekState = seekState
+        },
+        { immediate: true }
+      )
+    },
+    seekLabel(value) {
+      return this.$refs.readerComponent?.seekLabel?.(value) || ''
+    },
+    /**
+     * Turn to a position chosen with the slider. It is only looked at: the
+     * readers save it once a page is turned (or the text scrolled) from there.
+     * @param {number} value - in the unit of the reader's seekState
+     */
+    async seekTo(value) {
+      const reader = this.$refs.readerComponent
+      if (!reader?.seekTo) return
+      // Read aloud would turn back to the spoken paragraph - it continues from the new page on play
+      if (this.ttsState === 'playing') reader.pauseTTS?.()
+      this.rememberSavedPosition()
+      await reader.seekTo(value)
+    },
+    /**
+     * The position saved for the book is no news from another device after the
+     * slider moved away from it, even when the progress is updated (listening
+     * to the audiobook of the same item): it must not turn the book back.
+     */
+    rememberSavedPosition() {
+      const progress = this.serverLibraryItemId ? this.$store.getters['user/getUserMediaProgress'](this.serverLibraryItemId) : null
+      if (!this.hasEbookPosition(progress)) return
+      this.recentProgressSaves.push({ ebookLocation: progress.ebookLocation ? String(progress.ebookLocation) : '', ebookProgress: Number(progress.ebookProgress) || 0, at: Date.now() })
+      if (this.recentProgressSaves.length > RECENT_PROGRESS_SAVES_MAX) this.recentProgressSaves.splice(0, this.recentProgressSaves.length - RECENT_PROGRESS_SAVES_MAX)
     },
     readerLoaded(data) {
       if (this.isComic) {

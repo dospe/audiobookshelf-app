@@ -53,6 +53,10 @@ export default {
       blocks: [],
       chapters: [],
       progressPercent: 0,
+      // Scroll position as a ratio of the scrollable height
+      scrollRatio: 0,
+      // Scroll top the position slider left the text at, not saved until scrolled away from
+      previewScrollTop: null,
       usedFallbackEncoding: false,
       parsedEncoding: '',
       scrollTimeout: null,
@@ -111,6 +115,11 @@ export default {
     },
     fontClass() {
       return this.ereaderSettings.font === 'sans-serif' ? 'font-sans' : 'font-serif'
+    },
+    /** Position slider: per mille of the scrolled text */
+    seekState() {
+      if (this.loading || this.errorMessage) return null
+      return { ready: true, min: 0, max: 1000, value: Math.round(this.scrollRatio * 1000) }
     },
     contentStyle() {
       const fontScale = Number(this.ereaderSettings.fontScale) || 100
@@ -230,16 +239,51 @@ export default {
       if (!viewer) return
       viewer.scrollTo({ top: Math.max(0, viewer.scrollTop - viewer.clientHeight + 48), behavior: 'smooth' })
     },
+    seekScrollTop(value) {
+      const viewer = this.$refs.viewer
+      if (!viewer) return 0
+      return (Math.max(0, viewer.scrollHeight - viewer.clientHeight) * value) / 1000
+    },
+    seekLabel(value) {
+      const percent = `${Math.round(value / 10)}%`
+      // The last heading at or above the place
+      const top = this.seekScrollTop(value) + 16
+      let title = ''
+      for (const chapter of this.chapters) {
+        const el = this.blocks[Number(chapter.href.replace(/^#block-/, ''))]
+        if (!el || el.offsetTop > top) break
+        title = chapter.label
+      }
+      return title ? `${percent} · ${title}` : percent
+    },
+    /** Position slider: show a place, saved once the text is scrolled from it */
+    seekTo(value) {
+      const viewer = this.$refs.viewer
+      if (!viewer) return
+      // A position scrolled to a moment ago is saved before moving away from it
+      if (this.scrollTimeout) {
+        clearTimeout(this.scrollTimeout)
+        this.scrollTimeout = null
+        this.updateProgress()
+      }
+      viewer.scrollTop = this.seekScrollTop(value)
+      this.previewScrollTop = viewer.scrollTop
+      this.updateProgressPercent()
+    },
     onScroll() {
       this.updateProgressPercent()
       clearTimeout(this.scrollTimeout)
-      this.scrollTimeout = setTimeout(() => this.updateProgress(), 1000)
+      this.scrollTimeout = setTimeout(() => {
+        this.scrollTimeout = null
+        this.updateProgress()
+      }, 1000)
     },
     updateProgressPercent() {
       const viewer = this.$refs.viewer
       if (!viewer) return
       const scrollable = viewer.scrollHeight - viewer.clientHeight
-      this.progressPercent = scrollable > 0 ? Math.min(100, Math.round((viewer.scrollTop / scrollable) * 100)) : 100
+      this.scrollRatio = scrollable > 0 ? Math.max(0, Math.min(1, viewer.scrollTop / scrollable)) : 1
+      this.progressPercent = Math.round(this.scrollRatio * 100)
     },
     isAtEnd() {
       const viewer = this.$refs.viewer
@@ -247,6 +291,10 @@ export default {
     },
     async updateProgress() {
       if (!this.keepProgress || !this.blocks.length || this.loading) return
+      if (this.previewScrollTop !== null) {
+        if (Math.abs((this.$refs.viewer?.scrollTop || 0) - this.previewScrollTop) < 4) return
+        this.previewScrollTop = null
+      }
 
       const index = this.currentBlockIndex()
       const ebookProgress = this.isAtEnd() ? 1 : Math.max(0, Math.min(1, index / this.blocks.length))
@@ -300,6 +348,8 @@ export default {
       if (!(index >= 0) || index >= this.blocks.length) return false
       // The scroll handler saves after a second - the position it lands on is the same one
       clearTimeout(this.scrollTimeout)
+      this.scrollTimeout = null
+      this.previewScrollTop = null
       this.scrollToBlock(index)
       this.lastSavedLocation = `${index}:${this.isAtEnd() ? 1 : Math.max(0, Math.min(1, index / this.blocks.length))}`
       return true

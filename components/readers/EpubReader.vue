@@ -52,8 +52,16 @@ export default {
       isRefreshingUI: false,
       // The last position not sent to the server while progressStale
       pendingServerProgress: null,
-      // Set by goToLocation: the relocation it causes is not saved
+      // Set by goToLocation and the position slider: the relocations they cause are not saved
       suppressRelocationSave: false,
+      // Start of the page the position slider turned to: that page is not saved (see relocated)
+      previewCfi: null,
+      // Target of the slider seek in progress (see refreshUI)
+      seekingCfi: null,
+      seekGeneration: 0,
+      seekQueue: Promise.resolve(),
+      // End of the displayed page as a ratio of the book, for the position slider
+      displayedRatio: 0,
       // Ratio of the saved position the book could not be opened at: pages
       // behind it are not saved, so a failed resume does not overwrite it
       resumeGuardProgress: null,
@@ -120,6 +128,13 @@ export default {
     /** @returns {Array<ePub.NavItem>} */
     chapters() {
       return this.book?.navigation?.toc || []
+    },
+    /** Position slider: per mille of the book, needs the cfi locations */
+    seekState() {
+      const ready = !this.inittingDisplay && !this.locationsPromise && this.totalLocations > 0
+      // Opened, but the locations could not be generated: there is nothing to seek by
+      if (!ready && !this.inittingDisplay && !this.locationsPromise) return null
+      return { ready, min: 0, max: 1000, value: Math.round(this.displayedRatio * 1000) }
     },
     userItemProgress() {
       if (this.isLocal) return this.localItemProgress
@@ -218,6 +233,7 @@ export default {
     goToChapter(href) {
       // Chosen in the toc: saved from here on even when behind a failed resume
       this.resumeGuardProgress = null
+      this.previewCfi = null
       return this.rendition?.display(href)
     },
     /**
@@ -240,6 +256,20 @@ export default {
         this.logResume('goToLocation: the place resolves to no target')
         return false
       }
+      // A slider seek still waiting would turn away again
+      this.seekGeneration++
+      this.previewCfi = null
+      const reached = await this.displayWithoutSaving(target)
+      this.logResume(`goToLocation: target ${target} ${reached ? 'reached' : 'NOT reached'}, displayed ${this.describeDisplayedLocation()}`)
+      if (!reached) return false
+      this.resumeGuardProgress = null
+      return true
+    },
+    /**
+     * @param {string} target - cfi or spine href
+     * @returns {Promise<boolean>} whether the displayed page shows the target
+     */
+    async displayWithoutSaving(target) {
       this.suppressRelocationSave = true
       this.currentLocationCfi = target
       let reached = false
@@ -251,10 +281,91 @@ export default {
       this.suppressRelocationSave = false
       this.currentLocationCfi = this.displayedLocation()?.start?.cfi || this.currentLocationCfi
       this.updateDisplayedProgress()
-      this.logResume(`goToLocation: target ${target} ${reached ? 'reached' : 'NOT reached'}, displayed ${this.describeDisplayedLocation()}`)
-      if (!reached) return false
-      this.resumeGuardProgress = null
-      return true
+      return reached
+    },
+    /**
+     * @param {number} value - per mille of the book
+     * @returns {string|null} cfi or spine href at the slider value
+     */
+    seekTarget(value) {
+      if (value <= 0) return this.book.spine.spineItems.find((section) => section.href && section.linear !== false)?.href || null
+      return this.cfiFromRatio(Math.min(value / 1000, 0.9999))
+    },
+    seekLabel(value) {
+      if (!this.seekState?.ready) return this.$strings.MessageEbookPositionPreparing
+      const percent = `${Math.round(value / 10)}%`
+      const title = this.chapterTitleAt(this.seekTarget(value))
+      return title ? `${percent} · ${title}` : percent
+    },
+    /**
+     * @param {string|null} target - cfi or spine href
+     * @returns {string} title of the toc entry the target belongs to, empty when unknown
+     */
+    chapterTitleAt(target) {
+      const section = target ? this.getSpineSection(target) : null
+      if (!section) return ''
+      // The first toc entry of each spine section
+      const titles = new Map()
+      const addTocItems = (items) => {
+        for (const item of items || []) {
+          const href = (item.href || '').split('#')[0]
+          const itemSection = href ? this.getSpineSection(href) : null
+          if (itemSection && !titles.has(itemSection.index)) titles.set(itemSection.index, item.label?.trim() || '')
+          addTocItems(item.subitems)
+        }
+      }
+      addTocItems(this.chapters)
+      for (let index = section.index; index >= 0; index--) {
+        if (titles.has(index)) return titles.get(index)
+      }
+      return ''
+    },
+    /**
+     * Position slider: show a place without saving it. It is saved once a page
+     * is turned from there.
+     * @param {number} value - per mille of the book
+     */
+    seekTo(value) {
+      const generation = ++this.seekGeneration
+      // One at a time: displayTarget insists on its place and would fight a newer seek
+      this.seekQueue = this.seekQueue.then(async () => {
+        if (generation !== this.seekGeneration || !this.rendition) return
+        const target = this.seekTarget(value)
+        if (!target) return
+        // Chosen by the user: saved from here on even when behind a failed resume
+        this.resumeGuardProgress = null
+        this.previewCfi = null
+        this.seekingCfi = target
+        // Turning back after a resize still in progress turns here instead
+        if (this.resizeSettling) {
+          this.resizeAnchorCfi = target
+          this.resizeGeneration++
+        }
+        await this.displayWithoutSaving(target)
+        // The page shown, not the target: that is what the next turn leaves
+        this.previewCfi = this.displayedLocation()?.start?.cfi || null
+        this.seekingCfi = null
+      })
+      // A failed seek must not hold up the ones after it
+      this.seekQueue = this.seekQueue.catch((error) => {
+        this.seekingCfi = null
+        console.error('[EpubReader] Failed to seek', error)
+      })
+      return this.seekQueue
+    },
+    /**
+     * @param {string} cfi
+     * @param {Object} location - displayed location
+     * @returns {boolean} whether the page of the location holds the cfi
+     */
+    isOnPage(cfi, location) {
+      try {
+        const cfiCompare = new EpubCFI()
+        const fromStart = cfiCompare.compare(cfi, location.start.cfi)
+        return fromStart === 0 || (fromStart > 0 && cfiCompare.compare(cfi, location.end.cfi) < 0)
+      } catch (error) {
+        return false
+      }
     },
     /**
      * Display a target and check the page shows it. epub.js lands short of a
@@ -309,6 +420,7 @@ export default {
     /** The percentage in the footer from the displayed page, once the locations can tell it */
     updateDisplayedProgress() {
       const location = this.displayedLocation()
+      if (typeof location?.end?.percentage === 'number') this.displayedRatio = location.end.percentage
       if (!location?.end?.percentage) return
       this.progress = Math.round(location.end.percentage * 100)
       this.currentLocationNum = location.start.location || 0
@@ -854,6 +966,7 @@ export default {
         return
       }
       this.currentLocationNum = location.start.location
+      if (typeof location.end.percentage === 'number') this.displayedRatio = location.end.percentage
 
       if (this.suppressRelocationSave) {
         // Landed on a position from the server (goToLocation) - shown, not saved back
@@ -866,6 +979,16 @@ export default {
       if (this.currentLocationCfi === location.start.cfi) {
         console.log(`[EpubReader] location already saved`, location.start.cfi)
         return
+      }
+
+      if (this.previewCfi) {
+        if (this.isOnPage(this.previewCfi, location)) {
+          // Still the page the slider turned to, laid out again - no page turned yet
+          this.currentLocationCfi = location.start.cfi
+          if (location.end.percentage) this.progress = Math.round(location.end.percentage * 100)
+          return
+        }
+        this.previewCfi = null
       }
 
       if (this.locationsPromise) {
@@ -1081,7 +1204,7 @@ export default {
     async refreshUI() {
       if (!this.rendition?.resize) return
       this.resizeGeneration++
-      if (!this.resizeAnchorCfi && !this.inittingDisplay) this.resizeAnchorCfi = this.displayedLocation()?.start?.cfi || null
+      if (!this.resizeAnchorCfi && !this.inittingDisplay) this.resizeAnchorCfi = this.seekingCfi || this.displayedLocation()?.start?.cfi || null
       const anchor = this.resizeAnchorCfi
       if (anchor) this.suppressRelocationSave = true
       this.rendition.resize(window.innerWidth, window.innerHeight - this.readerHeightOffset)
@@ -1103,6 +1226,8 @@ export default {
       this.resizeAnchorCfi = null
       this.suppressRelocationSave = false
       this.currentLocationCfi = this.displayedLocation()?.start?.cfi || this.currentLocationCfi
+      // Paged anew: the slider preview is the page shown now
+      if (this.previewCfi) this.previewCfi = this.displayedLocation()?.start?.cfi || this.previewCfi
       this.updateDisplayedProgress()
     }
   },

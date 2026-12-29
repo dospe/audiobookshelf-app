@@ -106,6 +106,11 @@ export default {
     canGoPrev() {
       return this.page > 1
     },
+    /** Position slider: a page number */
+    seekState() {
+      if (!(this.numPages > 1)) return null
+      return { ready: true, min: 1, max: this.numPages, value: this.page }
+    },
     userItemProgress() {
       if (this.isLocal) return this.localItemProgress
       return this.serverItemProgress
@@ -288,6 +293,13 @@ export default {
     },
     isAtLocation(ebookLocation) {
       return Number(ebookLocation) === this.page
+    },
+    seekLabel(value) {
+      return `${value} / ${this.numPages}`
+    },
+    /** Position slider: show a page, saved once another page is turned to from it */
+    seekTo(value) {
+      this.goToLocation(value)
     },
     async loadedEvt() {
       if (this.savedPage && this.savedPage > 0 && this.savedPage <= this.numPages) {

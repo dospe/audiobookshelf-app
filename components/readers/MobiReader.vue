@@ -1,5 +1,5 @@
 <template>
-  <div class="mobi-ebook-viewer w-full relative">
+  <div class="mobi-ebook-viewer w-full relative" @scroll.passive="updateScrollRatio">
     <div class="absolute overflow-hidden left-0 top-0 w-screen max-w-screen m-auto z-10 border border-black border-opacity-20 shadow-md bg-white">
       <iframe title="html-viewer" class="w-full overflow-hidden"> Loading </iframe>
     </div>
@@ -22,10 +22,39 @@ export default {
     }
   },
   data() {
-    return {}
+    return {
+      contentReady: false,
+      // Scroll position as a ratio of the scrollable height
+      scrollRatio: 0
+    }
   },
-  computed: {},
+  computed: {
+    /** Position slider: per mille of the scrolled text. The reader saves no reading position. */
+    seekState() {
+      if (!this.contentReady) return null
+      return { ready: true, min: 0, max: 1000, value: Math.round(this.scrollRatio * 1000) }
+    }
+  },
   methods: {
+    maxScrollTop() {
+      return Math.max(0, this.$el.scrollHeight - this.$el.clientHeight)
+    },
+    updateScrollRatio() {
+      const maxTop = this.maxScrollTop()
+      this.scrollRatio = maxTop ? Math.max(0, Math.min(1, this.$el.scrollTop / maxTop)) : 0
+    },
+    seekLabel(value) {
+      return `${Math.round(value / 10)}%`
+    },
+    seekTo(value) {
+      this.$el.scrollTop = (this.maxScrollTop() * value) / 1000
+      this.updateScrollRatio()
+    },
+    /** Taps in the book happen inside the iframe - passed on so they show the toolbar */
+    forwardTouchEvents(doc) {
+      doc.addEventListener('touchstart', (event) => this.$emit('touchstart', event), { passive: true })
+      doc.addEventListener('touchend', (event) => this.$emit('touchend', event), { passive: true })
+    },
     /**
      * TTS hook: paragraphs from the rendered book iframe. The whole book is
      * a single document, so there is only one unit and no ttsAdvanceUnit.
@@ -201,6 +230,8 @@ export default {
         iFrame.contentDocument.head.appendChild(style)
 
         this.handleIFrameHeight(iFrame)
+        this.forwardTouchEvents(iFrame.contentDocument)
+        this.contentReady = true
 
         // A read aloud session of this book still running or paused in the
         // background - open at the spoken paragraph

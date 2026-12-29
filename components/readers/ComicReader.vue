@@ -159,6 +159,11 @@ export default {
     },
     isPlayerOpen() {
       return this.$store.getters['getIsPlayerOpen']
+    },
+    /** Position slider: a page number */
+    seekState() {
+      if (!(this.numPages > 1)) return null
+      return { ready: true, min: 1, max: this.numPages, value: this.page }
     }
   },
   methods: {
@@ -226,6 +231,13 @@ export default {
     },
     isAtLocation(ebookLocation) {
       return Number(ebookLocation) === this.page
+    },
+    seekLabel(value) {
+      return `${value} / ${this.numPages}`
+    },
+    /** Position slider: show a page, saved once another page is turned to from it */
+    async seekTo(value) {
+      await this.goToLocation(value)
     },
     clickShowInfoMenu() {
       this.showInfoMenu = !this.showInfoMenu
